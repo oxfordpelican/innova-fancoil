@@ -65,6 +65,8 @@ RST` is the STM8 programming (SWIM) port, not a bus.
 - **Read one register per request.** Multi-register reads are refused at times with exception 3,
   illegal data value, even for ranges that answered as a block before.
 - Values are signed 16-bit; temperatures are ×0.1 °C.
+- "The manual" below is Innova's Modbus register list, document N273025C Rev.01 ("Kit bridge ModBus
+  RTU"), which Innova sent on request. It is not included here.
 
 **Confirmed** with panel changes (2026-10-13):
 
@@ -81,11 +83,24 @@ RST` is the STM8 programming (SWIM) port, not a bus.
 | 201 | fan mode and on/off, bit field, **writable** with FC06 (panel follows at once) | bits 0–1: 0 auto, 1 min, 2 night, 3 max; bit 7: 1 = off (tested 0 → 1 → 0 → 128 → 0) |
 | 700, 701, 707 | bits 0, 1 and 7 of reg 201 as separate 0/1 registers | |
 | 233 | operating mode | 3 heating, 5 cooling |
-| 15 | **fan speed**, probably rpm, read-only (FC06 refused: illegal data address, with the fan off and running) | 0 = off. Modulates: while the room is below the setpoint it rises about 3 per 17 s, and drops about 30 per 0.1 °C the room rises. Seen 400–671; 400 is the minimum (= parameter 210, the lowest of the rpm table 210–215). Back to 0 within 2 s when the demand ends |
+| 15 | **fan speed**, probably rpm, read-only (FC06 refused: illegal data address, with the fan off and running) | 0 = off. Modulates: while the room is below the setpoint it rises about 3 per 17 s, and drops about 30 per 0.1 °C the room rises. Seen 400–1100; 400 is the minimum (= parameter 210, the lowest of the rpm table 210–215). In fan mode auto it stays between 400 and 1100 (= parameter 213, "maximum speed in AUTO" in the manual); it holds 400 for hours at a time (longest 3.6 h), although the manual gives parameter 211 (550) as the auto minimum. Back to 0 within 2 s when the demand ends |
 | 17 | fan speed / 5 | always reg 15 / 5 (540/106, 671/134, 400/80) |
-| 104 | status bit field | bit 1 (0x0002): **heating demand, fan running** (set within a minute of a setpoint above the room temperature, cleared within 2 s of setting it back). Bit 4 (0x0010): **water too cold for heating**: cleared when reg 1 rises to the heating minimum (reg 218), set again about 1 °C below it (seen 2026-10-14 with 218 = 25.0: cleared at 25.0, set at 23.9–24.1). Bit 11 (0x0800): off. Bits 0 and 9 also set in cooling (with warm water) |
-| 9 | fan status? | 0 when the fan is off; 1 → 9 when it started in heating; counted 1 → 5 → 0 in cooling (with warm water) |
-| 21, 105 | status, only non-zero in cooling (with warm water) | |
+| 104 | status bit field | bit 1 (0x0002): **heating demand** (set within a minute of a setpoint above the room temperature, cleared within 2 s of setting it back); the valve is open, but the fan has its own narrower band, see [Thermostat](#thermostat). Bit 4 (0x0010): **water too cold for heating**: cleared when reg 1 rises to the heating minimum (reg 218), set again about 1 °C below it (seen 2026-10-14 with 218 = 25.0: cleared at 25.0, set at 23.9–24.1; 31 Oct–5 Nov: cleared at 25.0–25.3, set at 23.3–24.0). Bit 9 (0x0200): **alarm present** (manual); with reg 105 = 512 (bit 9, main coil water not suitable). Set during a heating demand on too-cold water (104 = 530), not without a demand (104 = 16). When the water turns too cold while the fan runs it comes at once (2 → 530); when a demand starts on water that is already too cold, 104 is 18 first and the alarm follows after a while (16 min on 2026-11-03, 30 min on 2026-11-05). Bit 11 (0x0800): off. Bits 0 and 9 also set in cooling (with warm water) |
+| 9 | **relay outputs** (manual): bit 0 water valve EV1, bit 1 EV2, bit 2 chiller contact, bit 3 boiler contact | heating: 1 (valve) as soon as the demand starts, 9 (+ boiler contact) about 64 s later, 0 when the demand ends; stays 9 while the fan is stopped for cold water. Cooling (with warm water): counted 1 → 5 → 0 |
+| 21, 105 | status, only non-zero in cooling (with warm water) | 105 = **alarm flags** (manual). Heating: 512 (bit 9, main coil water not suitable) together with reg 104 bit 9, 0 otherwise (2026-11-05) |
+
+### Thermostat
+
+From the logs of 31 Oct–5 Nov 2026 (setpoint 20.0, fan auto, heating) there are two bands:
+
+- **Heating demand** (reg 104 bit 1, valve and boiler contact in reg 9): on at setpoint −0.7 °C
+  (room 19.3), off at −0.2 °C (19.8). Seen on three nights, and on 2026-10-20 with setpoint 18.5.
+- **Fan** (inside that demand, on warm enough water): starts at −0.8 to −0.9 °C (19.1–19.2) and
+  stops at −0.4 to −0.5 °C (19.5–19.6). So the fan can stay off for a while after the demand
+  starts, even on 30 °C water (4 Nov: demand at 15:32 with the room at 19.3; the fan started at
+  16:18, at 19.1).
+
+On too-cold water (reg 104 bit 4) the fan stops whatever the room temperature.
 
 Note: Innova's WiFi API numbers the fan function 1–4 (auto, night, min, max); Modbus reg 201 uses
 0–3 in a different order.
@@ -96,7 +111,7 @@ Note: Innova's WiFi API numbers the fan function 1–4 (auto, night, min, max); 
 |---:|---:|---|
 | 218, 219 | 300, 200 | water cut-off temperatures, ×0.1 °C: **218 = heating minimum** (factory 30.0 °C), 219 = cooling maximum (20.0 °C, probable). 218 is writable with FC06 and kept over a power cycle (EEPROM). Set to 250 on 2026-10-13; overnight, the water-too-cold bit in reg 104 then switched at 25.0 °C, so 218 is the threshold in use. |
 | 2, 7, 16 | −510, −1020, 1023 | missing probe (H4, the 4-pipe water probe, is not fitted): 16 is its 10-bit ADC at full scale (open circuit), like 13/14 for the fitted probes |
-| 3, 4 | 9–13, 11 | ? reg 3 is 9 when idle and switches between 1 and 9 every 15–60 s while the fan runs |
+| 3, 4 | 9–13, 11 | ? reg 3 is not in the manual. It switches between 1 and 9 only while the fan runs (every 30–300 s as seen with 30 s polling, so maybe faster) and keeps its last value (1 or 9) when the fan stops |
 | 196–277 | see dump | configuration parameters: 202/203 = 160/280 (setpoint limits 16–28 °C?), 210–215 = 400/550/680/1100/1500/1700 (fan speed table in rpm; 400 is the lowest speed seen in reg 15; 210 and 212 are writable with FC06. **Fan mode min ramps up to reg 212**: 400 → 680 in about 2.5 min, then 670–680; writing 212 = 550 with the fan at 667 brought it to 550 within 15 s, and it held 549–550 (2026-10-20). Setting 210 to 450 had no visible effect with the fan already at 680. **Fan mode max ramps up to reg 214** (not 215): 1349 → 1500 in about 1.5 min; writing 214 = 820 brought it to 820 within 15 s (2026-10-21). Fan mode night kept the fan at 0 rpm for 8 min despite the heating demand, on 28–29.6 °C water. All entries are writable), several water-temperature thresholds of 20–50 °C (218 = 30.0, 219 = 20.0, 260 = 45.0, …) |
 
 <details>
@@ -337,10 +352,15 @@ Polled every 30 s, one register per request:
 | Min Water Temp Heating | 218 | °C (diagnostic) |
 | Max Water Temp Cooling | 219 | °C (probable; diagnostic) |
 | Fan Speed | 15 | rpm (probable); 0 = off |
-| Heating Demand | 104 bit 1 | on while the fan runs for heating |
+| Heating Demand | 104 bit 1 | heating call (valve open); the fan has its own band, see [Thermostat](#thermostat) |
 | Water Too Cold | 104 bit 4 | water below the heating minimum (reg 218) |
 | Status Register 104 | 104 | raw status bits (diagnostic) |
 | Fan Speed Register 17, Status Register 3, Status Register 9 | 17, 3, 9 | raw values (diagnostic) |
+| Alarm Register 105 | 105 | raw alarm flags (diagnostic) |
+| Alarm | 104 bit 9 | at least one alarm present (see reg 105); on during a heating demand on too-cold water |
+| Water Standby, Antifreeze, Standby | 104 bits 6, 8, 11 | standby for unsuitable water (45 min), antifreeze, standby (diagnostic) |
+| Keyboard Lock | 201 bit 4 | panel keys locked (diagnostic) |
+| Min Speed Min/Night (210), Max Speed Night (211), Max Speed Min (212), Max Speed Auto (213), Max Speed Max (214), Max Speed Max Performance (215) | 210–215 | fan speed table in rpm (diagnostic); shows a test value that was not set back |
 
 Polling pauses while a discovery job or a write runs; a dump or watch that covers the polled registers
 keeps the sensors updating with its own reads.

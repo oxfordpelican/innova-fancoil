@@ -47,6 +47,7 @@ esphome:
               static const char *const modes[] = {"auto", "min", "night", "max"};
               id(fan_mode).publish_state(ok ? modes[raw & 0x03] : "unknown");
               if (ok) id(power).publish_state((raw & 0x80) == 0);
+              if (ok) id(keyboard_lock).publish_state(raw & 0x10);
             });
             disc.add_poll(233, [](bool ok, uint16_t raw) {
               id(operating_mode).publish_state(!ok ? "unknown" : raw == 3 ? "heating" : raw == 5 ? "cooling"
@@ -56,6 +57,10 @@ esphome:
               id(status_104).publish_state(ok ? raw : NAN);
               if (ok) id(heating_demand).publish_state(raw & 0x0002);
               if (ok) id(water_too_cold).publish_state(raw & 0x0010);
+              if (ok) id(water_standby).publish_state(raw & 0x0040);
+              if (ok) id(antifreeze).publish_state(raw & 0x0100);
+              if (ok) id(alarm_active).publish_state(raw & 0x0200);
+              if (ok) id(standby).publish_state(raw & 0x0800);
             });
             auto raw = [](sensor::Sensor *s) {
               return [s](bool ok, uint16_t raw) { s->publish_state(ok ? raw : NAN); };
@@ -64,6 +69,13 @@ esphome:
             disc.add_poll(17, raw(id(fan_speed_17)));
             disc.add_poll(3, raw(id(status_3)));
             disc.add_poll(9, raw(id(status_9)));
+            disc.add_poll(105, raw(id(alarm_105)));
+            disc.add_poll(210, raw(id(speed_210)));
+            disc.add_poll(211, raw(id(speed_211)));
+            disc.add_poll(212, raw(id(speed_212)));
+            disc.add_poll(213, raw(id(speed_213)));
+            disc.add_poll(214, raw(id(speed_214)));
+            disc.add_poll(215, raw(id(speed_215)));
         # Write allowlist: only mapped registers, in ranges that are safe to set back. Writes also
         # need the "Writes Enabled" switch, which is off after every boot.
         - lambda: |-
@@ -384,7 +396,14 @@ binary_sensor:
     id: power
     name: "Power"
     device_class: power
-  # Reg 104 bits: 1 = heating demand (fan running), 4 = water below the heating minimum (reg 218).
+  - platform: template
+    id: keyboard_lock
+    name: "Keyboard Lock"
+    icon: mdi:lock-outline
+    entity_category: diagnostic
+  # Reg 104 bits (Innova manual N273025C): 1 = heating demand (valve open; the fan has its own band),
+  # 4 = water below the heating minimum (reg 218), 6 = standby for unsuitable water (45 min),
+  # 8 = antifreeze, 9 = at least one alarm (see reg 105), 11 = standby.
   - platform: template
     id: heating_demand
     name: "Heating Demand"
@@ -393,6 +412,25 @@ binary_sensor:
     id: water_too_cold
     name: "Water Too Cold"
     icon: mdi:water-thermometer-outline
+  - platform: template
+    id: water_standby
+    name: "Water Standby"
+    icon: mdi:timer-sand
+    entity_category: diagnostic
+  - platform: template
+    id: antifreeze
+    name: "Antifreeze"
+    icon: mdi:snowflake-thermometer
+    entity_category: diagnostic
+  - platform: template
+    id: alarm_active
+    name: "Alarm"
+    device_class: problem
+  - platform: template
+    id: standby
+    name: "Standby"
+    icon: mdi:power-sleep
+    entity_category: diagnostic
 
 # Fancoil values, published by the polls registered in on_boot.
 sensor:
@@ -444,7 +482,8 @@ sensor:
     state_class: measurement
     accuracy_decimals: 0
     update_interval: never
-  # Fan speed: 0 = off, modulates from 400 (= parameter 210, the lowest of the rpm table 210-215) upwards.
+  # Fan speed: 0 = off, modulates from 400 (= parameter 210, the lowest of the rpm table 210-215) upwards;
+  # in fan mode auto up to 1100 (= parameter 213).
   - platform: template
     id: fan_speed
     name: "Fan Speed"
@@ -453,7 +492,8 @@ sensor:
     state_class: measurement
     accuracy_decimals: 0
     update_interval: never
-  # Always reg 15 / 5; reg 9 is 0 when the fan is off, reg 3 changes while it runs (meaning unknown).
+  # Always reg 15 / 5. Reg 9 = relay outputs (bit 0 water valve, bit 3 boiler contact); reg 3 toggles
+  # 1/9 while the fan runs (meaning unknown); reg 105 = alarm flags (Innova manual N273025C).
   - platform: template
     id: fan_speed_17
     name: "Fan Speed Register 17"
@@ -476,6 +516,64 @@ sensor:
     icon: mdi:list-status
     entity_category: diagnostic
     state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+  - platform: template
+    id: alarm_105
+    name: "Alarm Register 105"
+    icon: mdi:alert-circle-outline
+    entity_category: diagnostic
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+  # Fan speed table 210-215 (manual N273025C; factory 400/550/680/1100/1500/1700). Diagnostic, so a
+  # test value left behind shows up.
+  - platform: template
+    id: speed_210
+    name: "Min Speed Min/Night (210)"
+    icon: mdi:fan-chevron-up
+    unit_of_measurement: "rpm"
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: never
+  - platform: template
+    id: speed_211
+    name: "Max Speed Night (211)"
+    icon: mdi:fan-chevron-up
+    unit_of_measurement: "rpm"
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: never
+  - platform: template
+    id: speed_212
+    name: "Max Speed Min (212)"
+    icon: mdi:fan-chevron-up
+    unit_of_measurement: "rpm"
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: never
+  - platform: template
+    id: speed_213
+    name: "Max Speed Auto (213)"
+    icon: mdi:fan-chevron-up
+    unit_of_measurement: "rpm"
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: never
+  - platform: template
+    id: speed_214
+    name: "Max Speed Max (214)"
+    icon: mdi:fan-chevron-up
+    unit_of_measurement: "rpm"
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: never
+  - platform: template
+    id: speed_215
+    name: "Max Speed Max Performance (215)"
+    icon: mdi:fan-chevron-up
+    unit_of_measurement: "rpm"
+    entity_category: diagnostic
     accuracy_decimals: 0
     update_interval: never
   - platform: wifi_signal
