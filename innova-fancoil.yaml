@@ -123,8 +123,12 @@ logger:
 api:
   encryption:
     key: !secret api_encryption_key
-  # Never reboot when HA is unreachable.
-  reboot_timeout: 0s
+  # Reboot after 1 h without HA: recovers a hung network stack (see README, Self-recovery).
+  reboot_timeout: 1h
+
+# Reset Reason sensor below.
+debug:
+  update_interval: 5min
 
 ota:
   platform: esphome
@@ -355,6 +359,9 @@ switch:
       - lambda: disc.stop();
 
 text_sensor:
+  - platform: debug
+    reset_reason:
+      name: "Reset Reason"
   - platform: template
     id: fan_mode
     name: "Fan Mode"

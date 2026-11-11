@@ -337,6 +337,20 @@ docker run --rm -v "$PWD":/config esphome/esphome run innova-fancoil.yaml --devi
 Then adopt the device in Home Assistant (ESPHome integration, API key from `secrets.yaml`). Its web
 UI with the live log is at `http://innova-fancoil.local`.
 
+### Self-recovery
+
+On 2026-11-07 11:06 the controller stopped answering (HA: unexpected disconnect, then API timeouts)
+and stayed unreachable for 4.5 days until it was power-cycled on 11-11. It never rebooted on its own:
+Wi-Fi signal was fine (−55 dBm), other devices on the same repeater stayed online, and the uptime
+counter only reset at the power cycle. ESPHome's Wi-Fi watchdog only acts on a lost Wi-Fi connection
+and the task watchdog only on a locked CPU, so a hung network/API stack slips through.
+
+So `api: reboot_timeout` is **1 h** (it was 0, copied from the heat pump controller). Rebooting is
+harmless here: the fancoil runs on its own thermostat and this board only reads and logs (writes are
+guarded and off by default). The side effect is a reboot when HA is down for over an hour. The
+**Reset Reason** sensor (ESPHome `debug`) shows why the board last restarted: a power dip from the
+fancoil's 12 V supply, a watchdog, a crash, or this API timeout.
+
 ## Home Assistant entities
 
 Polled every 30 s, one register per request:
